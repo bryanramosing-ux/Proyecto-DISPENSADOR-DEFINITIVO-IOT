@@ -5,3 +5,9 @@ local.properties
 **/google-services.json
 **/secrets.h
 *.iml
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+/infra/emqx/local/
+
+.kotlin/

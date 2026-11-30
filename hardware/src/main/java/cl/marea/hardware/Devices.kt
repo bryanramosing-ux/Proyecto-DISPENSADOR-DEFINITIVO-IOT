@@ -4,6 +4,8 @@ import cl.marea.domain.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.eclipse.paho.client.mqttv3.*
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import org.json.JSONObject
@@ -15,6 +17,7 @@ class BrokerDevice(host: String, private val device: String, private val user: S
     }
     private val client = MqttAsyncClient("ssl://$host:8883", "mov-" + UUID.randomUUID().toString().take(16), MemoryPersistence())
     private val root = "dispensador/$device"
+    private val commands = Mutex()
     private val queue = Channel<Signal>(64)
     override val events = queue.receiveAsFlow()
     override suspend fun connect() = withContext(Dispatchers.IO) {
@@ -28,7 +31,9 @@ class BrokerDevice(host: String, private val device: String, private val user: S
             setHttpsHostnameVerificationEnabled(true)
         }
         client.connect(options).waitForCompletion(12000)
-        client.subscribe(arrayOf("$root/state","$root/ack","$root/jpeg"), intArrayOf(0,1,0)).waitForCompletion(8000)
+        val subscription = client.subscribe(arrayOf("$root/state", "$root/ack", "$root/jpeg"), intArrayOf(0, 1, 0))
+        subscription.waitForCompletion(8000)
+        check(subscription.grantedQos.none { it == 128 }) { "El broker rechazó una suscripción. Revisa los permisos MQTT." }
     }
     override fun connectionLost(cause: Throwable?) { queue.trySend(Signal.Link("Broker desconectado. Vuelve a conectar.")) }
     override fun deliveryComplete(token: IMqttDeliveryToken?) {}
@@ -47,13 +52,15 @@ class BrokerDevice(host: String, private val device: String, private val user: S
             }
         }
     }
-    private suspend fun publish(path: String, body: String) = withContext(Dispatchers.IO) {
-        client.publish("$root/$path", body.toByteArray(), 0, false).waitForCompletion(5000)
+    private suspend fun publishCommand(body: String) = commands.withLock {
+        withContext(Dispatchers.IO) {
+            client.publish("$root/cmd", body.toByteArray(Charsets.UTF_8), 0, false).waitForCompletion(5000)
+        }
     }
     override suspend fun startFeed(id: String, nonce: String) {
-        publish("cmd", JSONObject().put("id",id).put("action","start").put("nonce",nonce).toString())
+        publishCommand(JSONObject().put("id",id).put("action","start").put("nonce",nonce).toString())
     }
-    override suspend fun stopFeed() { publish("cmd", JSONObject().put("action","stop").toString()) }
+    override suspend fun stopFeed() { publishCommand(JSONObject().put("action","stop").toString()) }
     override fun close() {
         queue.close()
         Thread {
@@ -77,8 +84,8 @@ class Simulator: Device {
     private var due = 0L
     private fun emit() { queue.trySend(Signal.Status(Reading(level,24,key,activeId!=null,true))) }
     override suspend fun connect() { scope.launch { while (isActive) { tick(); delay(350) } } }
-    private fun finish() {
-        activeId?.let { queue.trySend(Signal.Reply(it,"Detenido",cycles)) }
+    private fun finish(result: String) {
+        activeId?.let { queue.trySend(Signal.Reply(it, result, cycles)) }
         activeId=null
         last=android.os.SystemClock.elapsedRealtime()
         emit()
@@ -88,7 +95,7 @@ class Simulator: Device {
         val now=android.os.SystemClock.elapsedRealtime()
         if(day!=java.time.LocalDate.now()){ day=java.time.LocalDate.now(); used=0 }
         if(activeId!=null && now>=due){
-            if(cycles>=3 || used>=12 || level<4) finish() else cycle(now)
+            if(cycles>=3 || used>=12 || level<4) finish("Ciclo completado") else cycle(now)
         }
         emit()
     }
@@ -100,6 +107,6 @@ class Simulator: Device {
         activeId=id; cycles=0; key=UUID.randomUUID().toString(); cycle(now); emit()
     }
     override suspend fun startFeed(id: String, nonce: String) = begin(id,nonce)
-    override suspend fun stopFeed() { synchronized(this){ if(activeId!=null) finish() } }
+    override suspend fun stopFeed() { synchronized(this){ if(activeId!=null) finish("Detenido") } }
     override fun close() { scope.cancel(); queue.close() }
 }

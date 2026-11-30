@@ -3,39 +3,81 @@ package cl.marea.data
 import android.content.Context
 import cl.marea.domain.*
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 
-class Accounts(private val context: Context) {
-    val configured get() = FirebaseApp.getApps(context).isNotEmpty()
-    val uid get() = if (configured) FirebaseAuth.getInstance().currentUser?.uid else null
-    suspend fun enter(email: String, password: String, register: Boolean) {
-        check(configured) { "Falta app/google-services.json. Puedes entrar a Simulación." }
-        val auth = FirebaseAuth.getInstance()
-        if (register) auth.createUserWithEmailAndPassword(email,password).await()
-        else auth.signInWithEmailAndPassword(email,password).await()
+class Accounts(context: Context, emulatorHost: String = "") {
+    val emulated = emulatorHost.isNotEmpty()
+    private val firebase = if (emulated) {
+        FirebaseApp.getApps(context).firstOrNull { it.name == "marea-emulator" }
+            ?: FirebaseApp.initializeApp(
+                context,
+                FirebaseOptions.Builder()
+                    .setProjectId("demo-marea")
+                    .setApplicationId("1:1234567890:android:1234567890abcdef")
+                    .setApiKey("demo-api-key")
+                    .build(),
+                "marea-emulator"
+            ).also {
+                FirebaseAuth.getInstance(it).useEmulator(emulatorHost, 9099)
+                FirebaseFirestore.getInstance(it).useEmulator(emulatorHost, 8080)
+            }
+    } else {
+        FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
     }
-    fun exit() { if (configured) FirebaseAuth.getInstance().signOut() }
+    private val auth = firebase?.let { FirebaseAuth.getInstance(it) }
+    val uid get() = auth?.currentUser?.uid
+
+    suspend fun enter(email: String, password: String, register: Boolean) {
+        val service = checkNotNull(auth) { "Falta app/google-services.json. Puedes entrar a Simulación." }
+        if (register) service.createUserWithEmailAndPassword(email, password).await()
+        else service.signInWithEmailAndPassword(email, password).await()
+    }
+
+    fun journal(uid: String, evaluation: Boolean) =
+        CloudJournal(FirebaseFirestore.getInstance(requireNotNull(firebase)), uid, evaluation)
+
+    fun exit() { auth?.signOut() }
 }
-class CloudJournal(uid: String): Journal {
-    private val collection = FirebaseFirestore.getInstance().collection("users").document(uid).collection("feedings")
-    override val entries = callbackFlow {
-        val listener = collection.orderBy("time", Query.Direction.DESCENDING).limit(100).addSnapshotListener { snapshot, error ->
-            if (error != null) close(error)
-            else trySend(snapshot.orEmptyEntries())
-        }
+data class JournalSnapshot(
+    val entries: List<Entry>,
+    val fromCache: Boolean,
+    val pendingWrites: Boolean
+)
+
+class CloudJournal(database: FirebaseFirestore, uid: String, evaluation: Boolean): Journal {
+    private val collection = database.collection("users").document(uid)
+        .collection(if (evaluation) "evaluationFeedings" else "feedings")
+
+    val snapshots = callbackFlow {
+        val listener = collection.orderBy("time", Query.Direction.DESCENDING).limit(100)
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                } else if (snapshot != null) {
+                    val rows = snapshot.documents.map {
+                        Entry(it.id, it.getLong("time") ?: 0, (it.getLong("portions") ?: 0).toInt(),
+                            it.getString("result").orEmpty())
+                    }
+                    trySend(JournalSnapshot(rows, snapshot.metadata.isFromCache, snapshot.metadata.hasPendingWrites()))
+                }
+            }
         awaitClose { listener.remove() }
     }
-    private fun com.google.firebase.firestore.QuerySnapshot?.orEmptyEntries() = this?.documents.orEmpty().map {
-        Entry(it.id,it.getLong("time") ?: 0,(it.getLong("portions") ?: 0).toInt(),it.getString("result").orEmpty())
-    }
+
+    override val entries = snapshots.map { it.entries }
+
     override suspend fun save(entry: Entry) {
-        collection.document(entry.id).set(mapOf("time" to entry.time,"portions" to entry.portions,"result" to entry.result)).await()
+        collection.document(entry.id)
+            .set(mapOf("time" to entry.time, "portions" to entry.portions, "result" to entry.result))
+            .await()
     }
 }
 class DemoJournal(context: Context): Journal {

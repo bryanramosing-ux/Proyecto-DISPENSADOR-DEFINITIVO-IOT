@@ -1,20 +1,30 @@
 rules_version = '2';
 service cloud.firestore {
- match /databases/{db}/documents {
-  match /users/{uid}/feedings/{id} {
-   function owner() { return request.auth != null && request.auth.uid == uid; }
-   function valid() {
-    let d = request.resource.data;
-    return d.keys().hasOnly(['time','portions','result']) && d.time is int &&
-      d.portions is int && d.portions >= 0 && d.portions <= 3 &&
-      d.result in ['Pendiente','Detenido','Ciclo completado','Rechazado','Sin confirmación'];
-   }
-   allow read: if owner();
-   allow create: if owner() && valid();
-   allow update: if owner() && valid() && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['result']) ||
-     (resource.data.result == 'Pendiente' && resource.data.portions == 0 &&
-      request.resource.data.result != 'Pendiente' &&
-      request.resource.data.diff(resource.data).affectedKeys().hasOnly(['result','portions'])));
+  match /databases/{db}/documents {
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function validFeeding() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['time', 'portions', 'result']) && d.time is int &&
+        d.portions is int && d.portions >= 0 && d.portions <= 3 &&
+        d.result in ['Pendiente', 'Detenido', 'Ciclo completado', 'Rechazado', 'Sin confirmación'];
+    }
+
+    match /users/{uid}/feedings/{id} {
+      allow read: if owner(uid);
+      allow create: if owner(uid) && validFeeding();
+      allow update: if owner(uid) && validFeeding() &&
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['result']) ||
+         (resource.data.result == 'Pendiente' && resource.data.portions == 0 &&
+          request.resource.data.result != 'Pendiente' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['result', 'portions'])));
+    }
+
+    match /users/{uid}/evaluationFeedings/{id} {
+      allow read: if owner(uid);
+      allow create: if owner(uid) && validFeeding() && request.resource.data.result != 'Pendiente';
+    }
   }
- }
 }
