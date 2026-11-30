@@ -1,8 +1,8 @@
 # Configuración de la app y la red
 
-## Android Studio Panda 1
+## Android Studio Panda 1 (2025.3.1)
 
-1. Clona el repositorio y abre su raíz. Selecciona el Gradle Wrapper y el JBR 21 incluido en Android Studio; instala Android SDK Platform 35. Ejecuta Gradle Sync y selecciona app.
+1. Clona la rama `codex/evaluacion-app-firebase` y elige **File → Open** sobre la carpeta que contiene `settings.gradle.kts`. En **Settings → Build, Execution, Deployment → Build Tools → Gradle**, selecciona el **Gradle Wrapper** y el **JBR 21** incluido en Panda 1 como Gradle JDK. En **Tools → SDK Manager**, instala **Android SDK Platform 35**, **Android SDK Build-Tools 34.0.0** y **Android SDK Platform-Tools**. Ejecuta **File → Sync Project with Gradle Files**, elige **Marea** en la barra superior y pulsa **Run** con un emulador o teléfono Android 8.0 (API 26) o posterior. El proyecto usa AGP 8.7.3 y Gradle 8.9, compatibles con Panda 1.
 2. Para el equipo real, usa el proyecto Firebase existente. En Project settings → General → Your apps selecciona la app Android con applicationId cl.marea.app. Descarga google-services.json y colócalo junto a app/build.gradle.kts. Sincroniza y vuelve a instalar la app en el teléfono.
 3. En Firebase Console comprueba Authentication → Sign-in method → Email/Password y la base Firestore (default). Las reglas móviles están en firestore.rules. Si las reglas ya están desplegadas, verifica su contenido antes de cambiar nada. En el teléfono inicia sesión con el usuario del dispensador.
 4. Para la evaluación de la app con Firebase, sigue [la guía de evaluación](EVALUACION.md). Para una prueba física, activa **Usar equipo físico** antes de iniciar sesión y abre Ajustes.

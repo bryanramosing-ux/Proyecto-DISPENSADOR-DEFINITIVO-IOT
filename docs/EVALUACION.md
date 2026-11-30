@@ -12,7 +12,7 @@ La app de evaluación simula el dispensador y usa **Firebase Authentication y Cl
    firebase deploy --only firestore:rules --project ID_REAL_DEL_PROYECTO
    ```
 
-4. En Android Studio abre la raíz del repositorio con JDK 17 o 21 y SDK 35. Ejecuta **Run** con el teléfono conectado. También puedes generar el APK de depuración con `./gradlew :app:assembleDebug`. El archivo queda en `app/build/outputs/apk/debug/app-debug.apk`.
+4. Abre la raíz en **Android Studio Panda 1 (2025.3.1)** y sigue la [configuración del IDE](SOFTWARE.md#android-studio-panda-1-202531). Selecciona **Marea** y pulsa **Run** con el teléfono conectado. También puedes generar el APK de depuración con `./gradlew :app:assembleDebug`. En Windows usa `gradlew.bat :app:assembleDebug`. El archivo queda en `app/build/outputs/apk/debug/app-debug.apk`.
 5. Deja apagado **Usar equipo físico** e inicia sesión. Verifica que aparezca **Firestore · sincronizado**. Si dice **datos en caché** o **cambios pendientes**, comprueba la conexión y espera confirmación del servidor. Un error de permisos al abrir Historial apunta a las reglas o al proyecto de Firebase configurado.
 
 ## Recorrido para mostrar
