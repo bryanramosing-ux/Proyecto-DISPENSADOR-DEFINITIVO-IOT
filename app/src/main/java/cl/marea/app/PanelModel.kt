@@ -11,11 +11,14 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.UUID
 
-data class Panel(val mode: String = "", val message: String = "", val reading: Reading? = null,
+enum class Mode { LOCAL, EVALUATION, DEVICE }
+
+data class Panel(val mode: Mode? = null, val message: String = "", val reading: Reading? = null,
                  val entries: List<Entry> = emptyList(), val pending: Boolean = false,
-                 val jpeg: ByteArray? = null, val connected: Boolean = false, val busy: Boolean = false)
+                 val historyStatus: String = "", val jpeg: ByteArray? = null, val connected: Boolean = false, val busy: Boolean = false)
 class PanelModel(app: Application): AndroidViewModel(app) {
-    private val accounts = Accounts(app)
+    private val accounts = Accounts(app, BuildConfig.FIREBASE_EMULATOR_HOST)
+    private val preferences = app.getSharedPreferences("marea-session", Application.MODE_PRIVATE)
     private val state = MutableStateFlow(Panel())
     val ui = state.asStateFlow()
     private var journal: Journal? = null
@@ -26,24 +29,56 @@ class PanelModel(app: Application): AndroidViewModel(app) {
     private var seen = 0L
     private fun change(f: (Panel)->Panel) { state.update(f) }
     private fun note(text: String) = change { it.copy(message = text) }
-    init { accounts.uid?.let { start(false) } }
-    fun enter(email: String, pass: String, register: Boolean) {
+    init {
+        if (accounts.uid != null) {
+            val mode = if (preferences.getBoolean("physical", false)) Mode.DEVICE else Mode.EVALUATION
+            start(mode)
+        }
+    }
+    fun enter(email: String, pass: String, register: Boolean, mode: Mode) {
         if (state.value.busy) return
         change { it.copy(busy = true) }
         viewModelScope.launch {
-            try { accounts.enter(email.trim(),pass,register); start(false) }
+            try { accounts.enter(email.trim(),pass,register); start(mode) }
+            catch (e: CancellationException) { throw e }
             catch (e: Exception) { change { it.copy(busy=false,message=e.localizedMessage ?: "Revisa tu cuenta") } }
         }
     }
-    fun start(demo: Boolean) {
+    fun start(mode: Mode) {
+        val uid = accounts.uid
+        if (mode != Mode.LOCAL && uid == null) return
         reset()
-        journal = if (demo) DemoJournal(getApplication()) else CloudJournal(requireNotNull(accounts.uid))
-        state.value = Panel(mode = if (demo) "Simulación" else "Equipo real", message = if(demo) "Equipo virtual disponible" else "Configura el broker en Ajustes")
-        session.launch { journal!!.entries.catch { note("Historial: " + it.localizedMessage) }.collect { rows -> change { it.copy(entries=rows) } } }
-        if (demo) attach(Simulator())
+        state.value = Panel(mode = mode)
+        if (mode == Mode.LOCAL) {
+            val local = DemoJournal(getApplication())
+            journal = local
+            session.launch {
+                local.entries.collect { rows -> change { it.copy(entries = rows) } }
+            }
+        } else {
+            preferences.edit().putBoolean("physical", mode == Mode.DEVICE).apply()
+            val cloud = accounts.journal(requireNotNull(uid), evaluation = mode == Mode.EVALUATION)
+            journal = cloud
+            change { it.copy(historyStatus = "Conectando con Firestore…") }
+            session.launch {
+                cloud.snapshots.catch { error ->
+                    change { it.copy(historyStatus = "Error de Firestore: ${error.localizedMessage}") }
+                }.collect { snapshot ->
+                    val status = when {
+                        snapshot.pendingWrites -> "Firestore · cambios pendientes"
+                        snapshot.fromCache -> "Firestore · datos en caché"
+                        else -> "Firestore · sincronizado"
+                    }
+                    val endpoint = if (accounts.emulated) " (emulador)" else ""
+                    change { it.copy(entries = snapshot.entries, historyStatus = status + endpoint) }
+                }
+            }
+        }
+        if (mode == Mode.DEVICE) note("Configura el broker en Ajustes")
+        else attach(Simulator())
     }
     fun broker(host: String, id: String, user: String, password: String) {
-        if (state.value.mode != "Equipo real" || state.value.pending || state.value.busy) return
+        if (state.value.mode != Mode.DEVICE || state.value.pending || state.value.busy) return
         try { attach(BrokerDevice(host.trim(),id.trim(),user,password)) }
         catch (e: Exception) { note(e.localizedMessage ?: "Configuración inválida") }
     }
@@ -77,6 +112,7 @@ class PanelModel(app: Application): AndroidViewModel(app) {
         if(current.pending || current.reading?.active==true){
             session.launch {
                 try { target.stopFeed(); note("Parada enviada · esperando estado") }
+                catch(e: CancellationException){ throw e }
                 catch(e: Exception){ note("Parada sin confirmar · revisa la conexión") }
             }
             return
@@ -86,17 +122,19 @@ class PanelModel(app: Application): AndroidViewModel(app) {
         val entry=Entry(UUID.randomUUID().toString(),System.currentTimeMillis(),0,"Pendiente")
         pending=entry
         change { it.copy(pending=true,message="Inicio solicitado") }
-        val store=journal ?: return
-        session.launch {
-            try { store.save(entry) }
-            catch(e: CancellationException){ throw e }
-            catch(e: Exception){ note("Revisa los permisos del historial") }
+        if (current.mode != Mode.EVALUATION) {
+            val store = requireNotNull(journal)
+            session.launch {
+                try { store.save(entry) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { note("Revisa los permisos del historial") }
+            }
         }
         session.launch {
             try { target.startFeed(entry.id,reading.nonce) }
             catch(e: CancellationException){ throw e }
             catch(e: Exception){ note("Envío sin confirmar") }
-            delay(12000)
+            delay(16000)
             if(pending?.id==entry.id) finish(entry,"Sin confirmación")
         }
     }

@@ -13,13 +13,13 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
@@ -82,19 +82,32 @@ class MainActivity: ComponentActivity() {
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical=18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Text("MAREA   /   DISPENSADOR",letterSpacing=3.sp,color=Mint,fontSize=12.sp,fontWeight=FontWeight.Bold)
-            Text(if(s.mode.isEmpty()) "Tu estación de alimento" else tab,color=Foam,fontSize=34.sp,fontWeight=FontWeight.Bold)
-            if(s.mode.isEmpty()) {
+            Text(if(s.mode == null) "Tu estación de alimento" else tab,color=Foam,fontSize=34.sp,fontWeight=FontWeight.Bold)
+            if(s.mode == null) {
                 var mail by rememberSaveable { mutableStateOf("") }
                 var pass by remember { mutableStateOf("") }
+                var realDevice by rememberSaveable { mutableStateOf(false) }
+                val mode = if (realDevice) Mode.DEVICE else Mode.EVALUATION
                 Glass {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(realDevice, { realDevice = it }, enabled = !s.busy)
+                        Text("Usar equipo físico", Modifier.padding(start = 10.dp), color = Foam)
+                    }
+                    if (!realDevice) Text("Evaluación · equipo virtual e historial en Firebase", color = Foam)
                     Field("Correo",mail){ mail=it }
                     Field("Contraseña",pass,true){ pass=it }
-                    Button({m.enter(mail,pass,false)},enabled=!s.busy){Text("Ingresar")}
-                    TextButton({m.enter(mail,pass,true)},enabled=!s.busy){Text("Crear cuenta")}
+                    Button({m.enter(mail,pass,false,mode)},enabled=!s.busy){Text("Ingresar")}
+                    TextButton({m.enter(mail,pass,true,mode)},enabled=!s.busy){Text("Crear cuenta")}
                 }
-                OutlinedButton({m.start(true)},enabled=!s.busy){Text("Probar en simulación")}
+                OutlinedButton({m.start(Mode.LOCAL)},enabled=!s.busy){Text("Probar en simulación")}
             } else {
-                Text(s.mode + "   ·   " + if(s.connected) "Telemetría activa" else "Sin telemetría",color=Mint)
+                val modeName = when (s.mode) {
+                    Mode.DEVICE -> "Equipo real"
+                    Mode.EVALUATION -> "Evaluación · equipo virtual"
+                    Mode.LOCAL -> "Simulación local"
+                }
+                Text("$modeName · " + if (s.connected) "Telemetría activa" else "Sin telemetría", color = Mint)
+                if (s.historyStatus.isNotEmpty()) Text(s.historyStatus, color = Foam)
                 when(tab) {
                     "Tolva" -> {
                         Glass {
@@ -115,7 +128,15 @@ class MainActivity: ComponentActivity() {
                         }
                     }
                     "Cámara" -> Glass {
-                        val bitmap=remember(s.jpeg){s.jpeg?.let{BitmapFactory.decodeByteArray(it,0,it.size)?.asImageBitmap()}}
+                        val bitmap = remember(s.jpeg) {
+                            s.jpeg?.let { bytes ->
+                                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                                if (bounds.outWidth in 1..1280 && bounds.outHeight in 1..1280) {
+                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                } else null
+                            }
+                        }
                         val context = LocalContext.current
                         var export by remember { mutableStateOf<ByteArray?>(null) }
                         var exportStatus by remember { mutableStateOf("") }
@@ -128,30 +149,48 @@ class MainActivity: ComponentActivity() {
                             export=null
                         }
                         if(bitmap!=null) Image(bitmap,"Última foto del plato",Modifier.fillMaxWidth().height(220.dp))
-                        else Text(if(s.mode=="Simulación") "La cámara estará disponible al conectar un equipo real." else "Esperando la foto de una visita al plato.",color=Foam)
+                        else Text(if(s.mode != Mode.DEVICE) "La cámara estará disponible al conectar un equipo real." else "Esperando la foto de una visita al plato.",color=Foam)
                         if(bitmap!=null) TextButton({export=s.jpeg;save.launch("Marea-"+System.currentTimeMillis()+".jpg")}){Text("Guardar fotografía")}
                         if(exportStatus.isNotEmpty()) Text(exportStatus,color=Foam)
                     }
                     "Historial" -> Glass {
+                        if (s.pending) Text("Dispensación en curso…", color = Mint)
                         if(s.entries.isEmpty()) Text("Los pedidos aparecerán aquí.",color=Foam)
                         s.entries.forEach { Text(DateFormat.getDateTimeInstance().format(Date(it.time)),color=Mint,fontSize=12.sp)
-                            Text("${it.result} · ${it.portions} ciclo(s) confirmado(s)",color=Foam); HorizontalDivider() }
+                            Text("${it.result} · ${it.portions} ciclo(s) confirmado(s)", color = Foam)
+                            if (s.mode == Mode.DEVICE) {
+                                SelectionContainer { Text(it.id, color = Foam, fontSize = 11.sp) }
+                            }
+                            HorizontalDivider()
+                        }
                     }
                     "Ajustes" -> Glass {
-                        if(s.mode=="Equipo real"){
+                        if(s.mode == Mode.DEVICE){
                             Field("Host del broker TLS",host){host=it}
                             Field("ID del dispensador",id){id=it}
                             Field("Usuario MQTT",user){user=it}
                             Field("Contraseña MQTT",brokerPass,true){brokerPass=it}
                             Button({m.broker(host,id,user,brokerPass)},enabled=!s.pending && !s.busy){Text("Conectar equipo")}
-                        } else Text("Equipo virtual · historial guardado en este teléfono.",color=Foam)
-                        TextButton({m.exit()},enabled=!s.pending){Text("Salir de la sesión")}
+                        } else {
+                            Text(
+                                if (s.mode == Mode.LOCAL) "Historial guardado en este teléfono."
+                                else "Historial de evaluación guardado en Firebase.",
+                                color = Foam
+                            )
+                        }
+                        if (s.mode != Mode.LOCAL) {
+                            TextButton(
+                                { m.start(if (s.mode == Mode.DEVICE) Mode.EVALUATION else Mode.DEVICE) },
+                                enabled = !s.pending && s.reading?.active != true && !s.busy
+                            ) { Text(if (s.mode == Mode.DEVICE) "Cambiar a evaluación" else "Cambiar a equipo real") }
+                        }
+                        TextButton({m.exit()},enabled=!s.pending && s.reading?.active != true){Text("Salir de la sesión")}
                     }
                 }
             }
             if(s.message.isNotBlank()) Text(s.message,color=Foam)
         }
-        if(s.mode.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom=8.dp).clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha=.09f)),horizontalArrangement=Arrangement.SpaceEvenly) {
+        if(s.mode != null) Row(Modifier.fillMaxWidth().padding(bottom=8.dp).clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha=.09f)),horizontalArrangement=Arrangement.SpaceEvenly) {
             listOf("Tolva","Cámara","Historial","Ajustes").forEach {
                 TextButton({tab=it}){ Text(it,color=if(it==tab) Mint else Foam,fontSize=12.sp) }
             }

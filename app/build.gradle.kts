@@ -4,13 +4,26 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.gms.google-services") apply false
 }
+val emulatorHost = providers.gradleProperty("mareaEmulatorHost").orNull.orEmpty()
+require(emulatorHost.matches(Regex("[a-zA-Z0-9.-]*"))) { "Usa un host sin protocolo ni puerto" }
 if (file("google-services.json").isFile) apply(plugin = "com.google.gms.google-services")
+
 android {
     namespace = "cl.marea.app"
     compileSdk = 35
     defaultConfig { minSdk = 26; targetSdk = 35; applicationId = "cl.marea.app"; versionCode = 1; versionName = "1.0" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    buildTypes {
+        debug {
+            buildConfigField("String", "FIREBASE_EMULATOR_HOST", "\"$emulatorHost\"")
+            manifestPlaceholders["firebaseEmulatorCleartext"] = emulatorHost.isNotEmpty().toString()
+        }
+        release { buildConfigField("String", "FIREBASE_EMULATOR_HOST", "\"\"") }
+    }
 }
 kotlin {
     compilerOptions {
