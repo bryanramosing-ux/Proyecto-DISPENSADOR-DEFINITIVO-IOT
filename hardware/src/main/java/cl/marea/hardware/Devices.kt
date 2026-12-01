@@ -25,6 +25,7 @@ class BrokerDevice(host: String, private val device: String, private val user: S
             connectionTimeout = 8
             keepAliveInterval = 20
             isCleanSession = true
+            socketFactory = javax.net.ssl.SSLContext.getInstance("TLSv1.2").apply { init(null, null, null) }.socketFactory
             setHttpsHostnameVerificationEnabled(true)
         }
         client.connect(options).waitForCompletion(12000)
@@ -35,7 +36,7 @@ class BrokerDevice(host: String, private val device: String, private val user: S
     override fun messageArrived(topic: String, message: MqttMessage) {
         if (message.isRetained) return
         if (topic == "$root/jpeg") {
-            if (message.payload.size in 100..60000) queue.trySend(Signal.Photo(message.payload))
+            if (message.payload.size in 100..100000) queue.trySend(Signal.Photo(message.payload))
             return
         }
         runCatching {
@@ -54,6 +55,9 @@ class BrokerDevice(host: String, private val device: String, private val user: S
         publish("cmd", JSONObject().put("id",id).put("action","start").put("nonce",nonce).toString())
     }
     override suspend fun stopFeed() { publish("cmd", JSONObject().put("action","stop").toString()) }
+    override suspend fun pulse(nonce: String) {
+        publish("cmd", JSONObject().put("id",UUID.randomUUID().toString()).put("action","pulse").put("nonce",nonce).toString())
+    }
     override fun close() {
         queue.close()
         Thread {

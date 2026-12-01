@@ -14,6 +14,7 @@ interface Device {
     suspend fun connect()
     suspend fun startFeed(id: String, nonce: String)
     suspend fun stopFeed()
+    suspend fun pulse(nonce: String) {}
     fun close()
 }
 data class Entry(val id: String, val time: Long, val portions: Int, val result: String)

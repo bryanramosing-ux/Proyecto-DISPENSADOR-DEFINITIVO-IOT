@@ -75,9 +75,9 @@ class MainActivity: ComponentActivity() {
 }
 @Composable private fun Screen(s: Panel,m: PanelModel) {
     var tab by rememberSaveable { mutableStateOf("Tolva") }
-    var host by rememberSaveable { mutableStateOf("") }
+    var host by rememberSaveable { mutableStateOf("d1212d11.ala.us-east-1.emqxsl.com") }
     var id by rememberSaveable { mutableStateOf("equipo01") }
-    var user by rememberSaveable { mutableStateOf("") }
+    var user by rememberSaveable { mutableStateOf("dispensador-camara") }
     var brokerPass by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical=18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
@@ -138,13 +138,18 @@ class MainActivity: ComponentActivity() {
                             Text("${it.result} · ${it.portions} ciclo(s) confirmado(s)",color=Foam); HorizontalDivider() }
                     }
                     "Ajustes" -> Glass {
-                        if(s.mode=="Equipo real"){
+                        run{
                             Field("Host del broker TLS",host){host=it}
                             Field("ID del dispensador",id){id=it}
                             Field("Usuario MQTT",user){user=it}
                             Field("Contraseña MQTT",brokerPass,true){brokerPass=it}
                             Button({m.broker(host,id,user,brokerPass)},enabled=!s.pending && !s.busy){Text("Conectar equipo")}
-                        } else Text("Equipo virtual · historial guardado en este teléfono.",color=Foam)
+                            HorizontalDivider()
+                            Text("Mantenimiento de compuerta",color=Mint,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                            Text("Mueve la compuerta una vez para revisar el recorrido y el montaje.",color=Foam)
+                            OutlinedButton({m.pulse()},enabled=s.connected && !s.pending && s.reading?.active!=true){Text("Mover compuerta")}
+                        }
+                        if(s.mode=="Simulación") Text("En simulación el historial queda solo en este teléfono. Si conectas el equipo, el servo y la cámara reales responden.",color=Foam)
                         TextButton({m.exit()},enabled=!s.pending){Text("Salir de la sesión")}
                     }
                 }

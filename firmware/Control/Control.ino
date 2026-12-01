@@ -5,7 +5,9 @@
 #include <Preferences.h>
 
 const int SERVO_PIN=5, TRIG_PLATE=19, ECHO_PLATE=21, TRIG_BIN=18, ECHO_BIN=22;
-const int EMPTY_CM=26, FULL_CM=5, CLOSED=85, OPEN=105;
+const bool FINGIR_PLATO=false; // true = finge mascota en el plato (sin sensor del plato)
+const bool FINGIR_TOLVA=true;  // true = finge tolva con comida (sin sensor de la tolva). Poner false en el equipo final.
+const int EMPTY_CM=26, FULL_CM=5, CLOSED=92, OPEN=103, MANUAL_OPEN=165, MANUAL_MS=1200;
 Servo gate;
 Preferences nv;
 bool storageOK=false;
@@ -14,6 +16,7 @@ String nonce;
 Presence presence;
 String sessionId;
 unsigned cycles=0;
+bool manual=false;
 bool opened=false;
 unsigned long pulseAt=0;
 unsigned long issued=0, lastFeed=0, sampled=0;
@@ -29,6 +32,7 @@ int measure(int trig, int echo) {
   return duration && cm>=2 && cm<=400 ? cm : -1;
 }
 int binLevel() {
+  if(FINGIR_TOLVA) return 80;
   int cm=measure(TRIG_BIN,ECHO_BIN);
   if(cm<0) return -1;
   return constrain((EMPTY_CM-cm)*100/(EMPTY_CM-FULL_CM),0,100);
@@ -46,7 +50,7 @@ void reply(const String &id, bool ok, unsigned count) {
   mqtt.publish(topic("ack").c_str(),body.c_str());
 }
 void stopFeed() {
-  gate.write(CLOSED); opened=false;
+  gate.write(CLOSED); opened=false; manual=false;
   if(sessionId.length()) {
     String finished=sessionId; sessionId=""; lastFeed=millis();
     reply(finished,true,cycles);
@@ -70,6 +74,11 @@ void command(char *name, uint8_t *payload, unsigned int len) {
   String action=j["action"] | "";
   if(action=="stop"){ stopFeed(); return; }
   String id=j["id"] | "";
+  if(action=="pulse"){
+    bool ready=id.length() && id.length()<=64 && !sessionId.length() && nonce==j["nonce"].as<String>() && millis()-issued<20000 && millis()-lastFeed>=10000;
+    if(!ready) return;
+    manual=true; cycles=1; sessionId=id; pulseAt=millis(); opened=true; gate.write(MANUAL_OPEN); renew(); sendState(); return;
+  }
   if(action!="start" || !id.length() || id.length()>64 || id==sessionId) return;
   bool fresh=nonce==j["nonce"].as<String>() && millis()-issued<20000;
   if(sessionId.length() || !fresh || millis()-lastFeed<10000){ reply(id,false,0); return; }
@@ -81,7 +90,7 @@ void setup() {
   Serial.begin(115200);
   pinMode(TRIG_PLATE,OUTPUT); pinMode(ECHO_PLATE,INPUT);
   pinMode(TRIG_BIN,OUTPUT); pinMode(ECHO_BIN,INPUT);
-  gate.setPeriodHertz(50); gate.attach(SERVO_PIN,1000,2000); gate.write(CLOSED);
+  gate.setPeriodHertz(50); gate.attach(SERVO_PIN,500,2400); gate.write(CLOSED);
   storageOK=nv.begin("marea",false);
   beginNetwork(command); renew();
 }
@@ -91,17 +100,17 @@ void loop() {
     renew(); mqtt.subscribe(topic("cmd").c_str());
   }
   if(sessionId.length()){
-    if(opened && millis()-pulseAt>=350){
+    if(opened && millis()-pulseAt>=(manual?MANUAL_MS:350)){
       gate.write(CLOSED); opened=false;
-      if(cycles>=3) stopFeed();
+      if(cycles>=3 || manual) stopFeed();
     } else if(!opened && millis()-pulseAt>=3000 && !nextCycle()) stopFeed();
   }
   if(mqtt.connected() && millis()-sampled>=500){
     sampled=millis();
-    plate=measure(TRIG_PLATE,ECHO_PLATE);
+    plate=FINGIR_PLATO?15:measure(TRIG_PLATE,ECHO_PLATE);
     if(presence.sample(plate)) mqtt.publish(topic("camera/request").c_str(),"capture");
     delay(65); level=binLevel();
-    if(sessionId.length() && level<4) stopFeed();
+    if(sessionId.length() && !manual && level<4) stopFeed();
     if(millis()-issued>15000) renew();
     sendState();
   }

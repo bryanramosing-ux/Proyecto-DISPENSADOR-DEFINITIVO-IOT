@@ -43,7 +43,7 @@ class PanelModel(app: Application): AndroidViewModel(app) {
         if (demo) attach(Simulator())
     }
     fun broker(host: String, id: String, user: String, password: String) {
-        if (state.value.mode != "Equipo real" || state.value.pending || state.value.busy) return
+        if (state.value.mode.isEmpty() || state.value.pending || state.value.busy) return
         try { attach(BrokerDevice(host.trim(),id.trim(),user,password)) }
         catch (e: Exception) { note(e.localizedMessage ?: "Configuración inválida") }
     }
@@ -98,6 +98,17 @@ class PanelModel(app: Application): AndroidViewModel(app) {
             catch(e: Exception){ note("Envío sin confirmar") }
             delay(12000)
             if(pending?.id==entry.id) finish(entry,"Sin confirmación")
+        }
+    }
+    fun pulse() {
+        val target=device ?: return
+        val current=state.value
+        val reading=current.reading ?: return
+        if(!current.connected || current.pending || reading.active) return
+        session.launch {
+            try { target.pulse(reading.nonce); note("Pulso de compuerta enviado") }
+            catch(e: CancellationException){ throw e }
+            catch(e: Exception){ note("Pulso sin confirmar · revisa la conexión") }
         }
     }
     private fun finish(entry: Entry, result: String) {
